@@ -108,6 +108,7 @@ def unquote(string):
     return result.decode('utf-8')
 
 def lookup_zip_code(zip_str: str):
+    gc.collect()
     clean_zip = zip_str.strip()
     try:
         with open(ZIPS_FILE, "r", encoding="utf-8") as f:
@@ -118,6 +119,7 @@ def lookup_zip_code(zip_str: str):
                     return parts[1], parts[2], parts[3], parts[4], dst
     except Exception as e:
         print("ZIP file read error:", e)
+        gc.collect()
     return None
 
 def start_web_server():
@@ -333,7 +335,7 @@ def is_dst(year, month, day, hour) -> bool:
 
 def load_quotes_db(file_path):
     quotes_map = {}
-
+    gc.collect()
     try:
         with open(file_path, "r") as file:
             for line in file:
@@ -355,10 +357,13 @@ def load_quotes_db(file_path):
                 )
 
                 quote = (
-                    raw_quote.strip()
+                    " ".join(raw_quote.split())
                     .replace("’", "'")
                     .replace("“", '"')
                     .replace("”", '"')
+                    .replace("—", "--")
+                    .replace("–", "-")
+                    .replace("…", "...")
                 )
                 book = raw_book.strip()
                 author = raw_author.strip()
@@ -385,6 +390,7 @@ def load_quotes_db(file_path):
                 )
     except Exception as e:
         print("Error loading quotes database:", e)
+        gc.collect()
 
     return quotes_map
 
@@ -433,7 +439,7 @@ def find_quote(time_str: str, quotes_map: dict) -> dict:
 
 # --- Initialization ---
 display_engine.show_boot_splash(image_path=SPLASH_IMG_FILE, width=WIDTH, height=HEIGHT)
-time.sleep(3)
+time.sleep(1)
 config = load_config()
 rtc = RTC()
 is_home_wifi, network_ip = init_network_manager(config["ssid"], config["password"])
@@ -441,7 +447,7 @@ s = start_web_server()
 offset = int(float(config.get("offset", 0)))
 temp, condition = "N/A", "Offline"
 weather_timer = 15
-minute_counter = 60
+minute_counter = 10
 portal_rendered = False
 quotes_map = load_quotes_db(QUOTES_FILE)
 
@@ -480,12 +486,13 @@ while True:
             weather_timer = 0
 
         should_refresh_fully = False
-        if minute_counter >= 60:
+        if minute_counter >= 10:
             should_refresh_fully = True
             minute_counter = 0
 
         quote_details = find_quote(time_str, quotes_map)
 
+        gc.collect()
         display_engine.update_split_display(
             time_str=time_str, 
             date_str=f"{local_time[1]:02d}/{local_time[2]:02d}/{local_time[0]}", 
