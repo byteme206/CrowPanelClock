@@ -47,37 +47,105 @@ def draw_qr_code(fb, text_payload, start_x, start_y, pixel_scale=4):
                     0 # 0 = Black on CrowPanel
                 )
 
-def render_quote_native(quote: str, target_phrase: str, start_x: int, start_y: int, max_x: int) -> None:
-    ''' Render quote using Writer's word-by-word line wrapping. '''
+# def render_quote_native(quote: str, target_phrase: str, start_x: int, start_y: int, max_x: int) -> None:
+#     ''' Render quote using Writer's word-by-word line wrapping, clipped at 7 lines with an ellipsis. '''
+#     font_writer.set_clip(row_clip=False, col_clip=False, wrap=True)
+#     font_writer.set_textpos(fb, start_y, start_x)
+    
+#     # Extract clean target words into a set for exact word matching
+#     target_words = {w.lower().strip(".,;:!?\"'") for w in target_phrase.split()}
+#     words = quote.split(" ")
+    
+#     line_height = font_writer.font.height() + 4
+#     max_lines = 7
+#     start_row = start_y
+#     current_line_count = 1
+
+#     for i, word in enumerate(words):
+#         clean_word = word.lower().strip(".,;:!?\"'")
+#         is_target = clean_word in target_words and clean_word != ""
+#         writer_to_use = font_writer_bold if is_target else font_writer
+
+#         # Check if the word + trailing space will exceed max right boundary
+#         word_width = writer_to_use.stringlen(word + " ")
+#         curr_row, curr_col = writer_to_use._getstate().text_row, font_writer._getstate().text_col
+
+#         # If adding this word exceeds max_x, wrap to the next line manually at start_x
+#         if curr_col + word_width > max_x:
+#             new_row = curr_row + line_height
+            
+#             # Check line limit before wrapping to a new line
+#             current_line_count = ((new_row - start_row) // line_height) + 1
+#             if current_line_count > max_lines:
+#                 # Print ellipsis on the current line if possible and break
+#                 writer_to_use.printstring("...", invert=True)
+#                 break
+                
+#             writer_to_use.set_textpos(fb, new_row, start_x)
+
+#         # Double check if we're somehow past max lines on current line check
+#         current_line_count = ((writer_to_use._getstate().text_row - start_row) // line_height) + 1
+#         if current_line_count > max_lines:
+#             writer_to_use.printstring("...", invert=True)
+#             break
+
+#         # Print the word
+#         writer_to_use.printstring(word, invert=True)
+
+#         # Print trailing space (only if we have room/words left)
+#         if i < len(words) - 1:
+#             writer_to_use.printstring(" ", invert=True)
+
+#     # Reset clip settings
+#     font_writer.set_clip()
+def render_quote_native(
+    quote: str,
+    target_phrase: str,
+    start_x: int,
+    start_y: int,
+    max_x: int,
+    max_y: int,
+    line_spacing: int = 6,
+) -> None:
+    ''' Render quote with word-by-word wrapping, stopping cleanly above max_y with an ellipsis. '''
     font_writer.set_clip(row_clip=False, col_clip=False, wrap=True)
     font_writer.set_textpos(fb, start_y, start_x)
-    
-    # Extract clean target words into a set for exact word matching
+
     target_words = {w.lower().strip(".,;:!?\"'") for w in target_phrase.split()}
     words = quote.split(" ")
+
+    font_height = font_writer.font.height()
+    line_height = font_height + line_spacing
 
     for i, word in enumerate(words):
         clean_word = word.lower().strip(".,;:!?\"'")
         is_target = clean_word in target_words and clean_word != ""
         writer_to_use = font_writer_bold if is_target else font_writer
 
-        # Check if the word + trailing space will exceed max right boundary
         word_width = writer_to_use.stringlen(word + " ")
         curr_row, curr_col = writer_to_use._getstate().text_row, font_writer._getstate().text_col
 
-        # If adding this word exceeds max_x, wrap to the next line manually at start_x
+        # If adding this word exceeds max_x, wrap to the next line
         if curr_col + word_width > max_x:
-            new_row = curr_row + writer_to_use.font.height()
+            new_row = curr_row + line_height
+
+            # Check if the *next* line would overlap max_y
+            if new_row + font_height > max_y:
+                writer_to_use.printstring("...", invert=True)
+                break
+
             writer_to_use.set_textpos(fb, new_row, start_x)
 
-        # Print the word
+        # Safety check in case the current line itself exceeds max_y
+        if writer_to_use._getstate().text_row + font_height > max_y:
+            writer_to_use.printstring("...", invert=True)
+            break
+
         writer_to_use.printstring(word, invert=True)
 
-        # Print trailing space
         if i < len(words) - 1:
             writer_to_use.printstring(" ", invert=True)
 
-    # Reset clip settings
     font_writer.set_clip()
 
 def draw_weather_icon(condition: str, x: int, y: int, size: int) -> None:
@@ -215,19 +283,46 @@ def update_split_display(
     fb.vline(sidebar_width, 0, HEIGHT, 0)
     
     # --- QUOTE CANVAS ---
-    render_quote_native(quote, target_phrase, start_x=212, start_y=14, max_x=WIDTH - 20)
-    
-    footer_text = f"--- {book} ({author})"
-    right_margin = 20
+    quote_start_x = 212
+    quote_max_x = WIDTH - 20
     bottom_margin = 15
-    footer_width = font_writer_italic.stringlen(footer_text)
-    target_col = WIDTH - footer_width - right_margin
-    target_row = HEIGHT - font_writer_italic.font.height() - bottom_margin
-    
-    font_writer_italic.set_textpos(fb, target_row, target_col)
-    font_writer_italic.printstring(footer_text, invert=True)
+    footer_padding_top = 10  # Gap between the bottom of the quote and top of the footer
+    footer_text = f"--- {book} ({author})"
+    footer_line_h = font_writer_italic.font.height() + 2
+    footer_lines = []
+    current_line = ""
+
+    for word in footer_text.split(" "):
+        candidate = word if not current_line else f"{current_line} {word}"
+        font_writer_italic.set_textpos(fb, 0, quote_start_x)
+        if font_writer_italic.stringlen(candidate) <= (quote_max_x - quote_start_x):
+            current_line = candidate
+        else:
+            if current_line:
+                footer_lines.append(current_line)
+            current_line = word
+    if current_line:
+        footer_lines.append(current_line)
+
+    footer_first_row = HEIGHT - bottom_margin - (len(footer_lines) * footer_line_h)
+    quote_max_y = footer_first_row - footer_padding_top
+
+    render_quote_native(
+        quote,
+        target_phrase,
+        start_x=quote_start_x,
+        start_y=14,
+        max_x=quote_max_x,
+        max_y=quote_max_y,
+        line_spacing=6,
+    )
+
+    for idx, line in enumerate(footer_lines):
+        row = footer_first_row + (idx * footer_line_h)
+        font_writer_italic.set_textpos(fb, row, quote_start_x)
+        font_writer_italic.printstring(line, invert=True)
     
     if full_refresh:
         display.show(mode=0) # SCREEN_UPDATE_FULL
     else:
-        display.show(mode=2) # SCREEN_UPDATE_FAST
+        display.show(mode=1) # SCREEN_UPDATE_FAST
