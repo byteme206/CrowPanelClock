@@ -319,7 +319,9 @@ def update_split_display(
 
     for idx, line in enumerate(footer_lines):
         row = footer_first_row + (idx * footer_line_h)
-        font_writer_italic.set_textpos(fb, row, quote_start_x)
+        font_writer_italic.set_textpos(fb, row, 0)
+        col = quote_max_x - font_writer_italic.stringlen(line)
+        font_writer_italic.set_textpos(fb, row, col)
         font_writer_italic.printstring(line, invert=True)
     
     if full_refresh:
